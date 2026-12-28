@@ -200,6 +200,39 @@
             </div>
           </div>
 
+          <!-- Multi-color / Style with Photos -->
+          <div class="rounded-2xl border border-pink-200 bg-pink-50/40 p-3 space-y-2.5">
+            <div class="flex items-center justify-between gap-2">
+              <div>
+                <div class="text-xs font-extrabold text-pink-900">ពណ៌ / ម៉ូដ + រូបភាព (ជម្រើស)</div>
+                <div class="text-[10.5px] text-gray-500">ដាក់រូបតាមពណ៌ ដើម្បីឲ្យភ្ញៀវចុចមើលប្ដូររូបបានភ្លាមៗ</div>
+              </div>
+              <button id="btn-add-color" type="button" class="shrink-0 rounded-xl bg-gradient-to-r from-orange-500 to-pink-500 hover:from-orange-600 hover:to-pink-600 text-white px-2.5 py-1.5 text-[11px] font-bold shadow-sm transition">
+                + ថែមពណ៌
+              </button>
+            </div>
+            <div id="color-rows" class="space-y-2"></div>
+          </div>
+
+          <!-- Extra Gallery Photos (Carousel in Storefront) -->
+          <div class="rounded-2xl border border-orange-200 bg-orange-50/40 p-3 space-y-2.5">
+            <div class="flex items-center justify-between gap-2">
+              <div>
+                <div class="text-xs font-extrabold text-orange-900">រូបភាពបន្ថែម / Gallery (ច្រើនសន្លឹក)</div>
+                <div class="text-[10.5px] text-gray-500">បង្ហាញជារូបអូសមើល &amp; រូបតូចៗខាងក្រោមក្នុងផ្ទាំងលម្អិត</div>
+              </div>
+              <label class="shrink-0 cursor-pointer rounded-xl bg-gradient-to-r from-orange-500 to-pink-500 hover:from-orange-600 hover:to-pink-600 text-white px-2.5 py-1.5 text-[11px] font-bold shadow-sm transition">
+                + ថែមរូប
+                <input id="gallery-file-input" type="file" accept="image/*" multiple class="hidden" />
+              </label>
+            </div>
+            <div class="flex gap-1.5">
+              <input id="gallery-url-input" type="url" placeholder="ឬបិទភ្ជាប់លីងរូប https://..." class="flex-1 rounded-xl border border-orange-200 bg-white px-3 py-1.5 text-xs focus:border-pink-500 focus:outline-none" />
+              <button id="btn-add-gallery-url" type="button" class="shrink-0 rounded-xl bg-white border border-orange-200 hover:bg-orange-100 px-3 py-1.5 text-[11px] font-bold text-orange-800 transition">បន្ថែម</button>
+            </div>
+            <div id="gallery-grid" class="grid grid-cols-4 gap-2"></div>
+          </div>
+
           <div>
             <label for="f-details" class="block text-xs font-bold text-gray-700 mb-1">ព័ត៌មានលម្អិត (ជម្រើស)</label>
             <textarea id="f-details" rows="2" placeholder="ឧ. សាច់ក្រណាត់ Polyester, ម៉ូដ Boxy..." class="w-full rounded-xl border border-gray-200 px-3 py-2 text-xs focus:border-pink-500 focus:outline-none"></textarea>
@@ -310,7 +343,7 @@ function doPost(e) {
 
     const sheet = getSheet();
     if (sheet.getLastRow() === 0) {
-      sheet.appendRow(['id', 'category', 'name', 'subtitle', 'price', 'eta', 'variants', 'image', 'active', 'details', 'size_chart']);
+      sheet.appendRow(['id', 'category', 'name', 'subtitle', 'price', 'eta', 'variants', 'image', 'active', 'details', 'size_chart', 'colors', 'gallery']);
     }
 
     // បើក / បិទ ទំនិញ
@@ -346,6 +379,15 @@ function doPost(e) {
       return jsonOut({ ok: false, error: 'រកមិនឃើញទំនិញនេះទេ' });
     }
 
+    // បន្ថែមជួរឈរ colors និង gallery ដោយស្វ័យប្រវត្តិបើ Sheet ចាស់មិនទាន់មាន
+    const hdrRow = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0].map(h => String(h).trim().toLowerCase());
+    ['colors', 'gallery'].forEach(colName => {
+      if (hdrRow.indexOf(colName) === -1) {
+        hdrRow.push(colName);
+        sheet.getRange(1, hdrRow.length).setValue(colName);
+      }
+    });
+
     // បន្ថែមទំនិញថ្មី
     const newId = data.id || ('p' + Date.now().toString().slice(-4));
     sheet.appendRow([
@@ -359,7 +401,9 @@ function doPost(e) {
       data.image || '',
       data.active || 'yes',
       data.details || '',
-      data.size_chart || ''
+      data.size_chart || '',
+      data.colors || '',
+      data.gallery || ''
     ]);
     return jsonOut({ ok: true, id: newId });
   } catch (err) {
@@ -721,6 +765,187 @@ function jsonOut(obj) {
       copyText(APPS_SCRIPT_CODE, '✓ បានចម្លងកូដ Code.gs រួចរាល់!');
     });
 
+    // Multi-color + photo rows logic
+    let colorRows = [];
+
+    function serializeColors() {
+      return colorRows
+        .filter(r => r.name.trim().length > 0)
+        .map(r => r.url.trim() ? `${r.name.trim()}=${r.url.trim()}` : r.name.trim())
+        .join(' | ');
+    }
+
+    function renderColorRows() {
+      const wrap = document.getElementById('color-rows');
+      if (colorRows.length === 0) {
+        wrap.innerHTML = `<div class="text-[10.5px] text-gray-400 text-center py-1">ចុច «+ ថែមពណ៌» បើទំនិញនេះមានច្រើនពណ៌ ឬច្រើនម៉ូដ</div>`;
+        return;
+      }
+      wrap.innerHTML = colorRows.map((row, idx) => `
+        <div class="rounded-xl bg-white border border-pink-100 p-2 flex items-center gap-2 shadow-sm">
+          <label class="h-12 w-12 shrink-0 rounded-lg border border-dashed border-pink-300 bg-pink-50/50 overflow-hidden flex items-center justify-center cursor-pointer relative" title="ចុចរើសរូបពណ៌នេះ">
+            ${row.preview ? `<img src="${escapeHtml(row.preview)}" alt="" class="h-full w-full object-cover" />` : `<span class="text-[9.5px] font-bold text-pink-500 text-center px-0.5">+ រូប</span>`}
+            ${row.uploading ? `<span class="absolute inset-0 bg-black/55 text-white text-[8.5px] font-bold flex items-center justify-center">...</span>` : ''}
+            <input type="file" accept="image/*" data-cfile="${idx}" class="hidden" />
+          </label>
+          <div class="flex-1 min-w-0 space-y-1">
+            <input type="text" data-cname="${idx}" value="${escapeHtml(row.name)}" placeholder="ឈ្មោះពណ៌ ឧ. ខ្មៅ" class="w-full rounded-lg border border-gray-200 px-2.5 py-1 text-xs font-bold focus:border-pink-500 focus:outline-none" />
+            <input type="url" data-curl="${idx}" value="${escapeHtml(row.url)}" placeholder="លីងរូប https://... (ឬចុច + រូប)" class="w-full rounded-lg border border-gray-200 px-2.5 py-1 text-[10.5px] focus:border-pink-500 focus:outline-none" />
+          </div>
+          <button type="button" data-cdel="${idx}" title="លុបពណ៌នេះ" class="shrink-0 h-7 w-7 rounded-lg bg-red-50 hover:bg-red-100 text-red-500 text-xs font-bold">✕</button>
+        </div>
+      `).join('');
+
+      wrap.querySelectorAll('[data-cname]').forEach(inp => {
+        inp.addEventListener('input', () => {
+          colorRows[Number(inp.dataset.cname)].name = inp.value;
+        });
+      });
+      wrap.querySelectorAll('[data-curl]').forEach(inp => {
+        inp.addEventListener('input', () => {
+          const idx = Number(inp.dataset.curl);
+          colorRows[idx].url = inp.value;
+          if (inp.value.trim().startsWith('https://')) colorRows[idx].preview = inp.value.trim();
+        });
+      });
+      wrap.querySelectorAll('[data-cdel]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          colorRows.splice(Number(btn.dataset.cdel), 1);
+          renderColorRows();
+        });
+      });
+      wrap.querySelectorAll('[data-cfile]').forEach(inp => {
+        inp.addEventListener('change', async () => {
+          const idx = Number(inp.dataset.cfile);
+          const file = inp.files && inp.files[0];
+          if (!file || !colorRows[idx]) return;
+          const reader = new FileReader();
+          reader.onload = async () => {
+            colorRows[idx].preview = reader.result;
+            renderColorRows();
+            if (cfg.imgbbKey && cfg.imgbbKey.trim()) {
+              colorRows[idx].uploading = true;
+              renderColorRows();
+              try {
+                const base64Only = String(reader.result).split(',')[1] || '';
+                const fd = new FormData();
+                fd.append('image', base64Only);
+                const res = await fetch(`https://api.imgbb.com/1/upload?key=${encodeURIComponent(cfg.imgbbKey.trim())}`, {
+                  method: 'POST',
+                  body: fd
+                });
+                const json = await res.json();
+                if (json && json.success && json.data && json.data.url) {
+                  colorRows[idx].url = json.data.url;
+                  colorRows[idx].preview = json.data.url;
+                  showToast(`✓ Upload រូបពណ៌ "${colorRows[idx].name || idx + 1}" ជោគជ័យ!`);
+                } else {
+                  showToast('Upload ImgBB មិនបានទេ — ពិនិត្យ API Key');
+                }
+              } catch (_) {
+                showToast('មិនអាច Upload រូបទៅ ImgBB បានទេ');
+              } finally {
+                colorRows[idx].uploading = false;
+                renderColorRows();
+              }
+            } else {
+              showToast('ដាក់ ImgBB Key ក្នុង «ការកំណត់» ដើម្បី Upload ស្វ័យប្រវត្តិ');
+            }
+          };
+          reader.readAsDataURL(file);
+        });
+      });
+    }
+
+    document.getElementById('btn-add-color').addEventListener('click', () => {
+      colorRows.push({ name: '', url: '', preview: '', uploading: false });
+      renderColorRows();
+    });
+    renderColorRows();
+
+    // Multi-photo Gallery uploader logic
+    let galleryItems = []; // [{ url, preview, uploading }]
+
+    function serializeGallery() {
+      return galleryItems.map(g => g.url.trim()).filter(Boolean).join(' | ');
+    }
+
+    function renderGalleryGrid() {
+      const grid = document.getElementById('gallery-grid');
+      if (galleryItems.length === 0) {
+        grid.innerHTML = `<div class="col-span-4 text-[10.5px] text-gray-400 text-center py-1">អាចរើសរូបបានច្រើនសន្លឹកក្នុងពេលតែមួយ</div>`;
+        return;
+      }
+      grid.innerHTML = galleryItems.map((g, idx) => `
+        <div class="relative aspect-square rounded-xl overflow-hidden bg-white border border-orange-200 shadow-sm">
+          <img src="${escapeHtml(g.preview || g.url)}" alt="" class="h-full w-full object-cover" />
+          ${g.uploading ? `<span class="absolute inset-0 bg-black/55 text-white text-[9px] font-bold flex items-center justify-center">...</span>` : ''}
+          <button type="button" data-gdel="${idx}" aria-label="លុបរូប" class="absolute top-1 right-1 h-5 w-5 rounded-full bg-black/70 text-white text-[10px] font-bold flex items-center justify-center">✕</button>
+        </div>
+      `).join('');
+      grid.querySelectorAll('[data-gdel]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          galleryItems.splice(Number(btn.dataset.gdel), 1);
+          renderGalleryGrid();
+        });
+      });
+    }
+
+    document.getElementById('btn-add-gallery-url').addEventListener('click', () => {
+      const inp = document.getElementById('gallery-url-input');
+      const u = inp.value.trim();
+      if (!u.startsWith('https://')) {
+        showToast('សូមដាក់លីងរូប https:// ត្រឹមត្រូវ');
+        return;
+      }
+      galleryItems.push({ url: u, preview: u, uploading: false });
+      inp.value = '';
+      renderGalleryGrid();
+    });
+
+    document.getElementById('gallery-file-input').addEventListener('change', async (e) => {
+      const files = Array.from(e.target.files || []);
+      if (!files.length) return;
+      for (const file of files) {
+        const entry = { url: '', preview: '', uploading: Boolean(cfg.imgbbKey && cfg.imgbbKey.trim()) };
+        galleryItems.push(entry);
+        const reader = new FileReader();
+        reader.onload = async () => {
+          entry.preview = reader.result;
+          renderGalleryGrid();
+          if (cfg.imgbbKey && cfg.imgbbKey.trim()) {
+            try {
+              const base64Only = String(reader.result).split(',')[1] || '';
+              const fd = new FormData();
+              fd.append('image', base64Only);
+              const res = await fetch(`https://api.imgbb.com/1/upload?key=${encodeURIComponent(cfg.imgbbKey.trim())}`, {
+                method: 'POST',
+                body: fd
+              });
+              const json = await res.json();
+              if (json && json.success && json.data && json.data.url) {
+                entry.url = json.data.url;
+                entry.preview = json.data.url;
+              } else {
+                showToast('Upload ImgBB មិនបានទេ — ពិនិត្យ API Key');
+              }
+            } catch (_) {
+              showToast('មិនអាច Upload រូបទៅ ImgBB បានទេ');
+            } finally {
+              entry.uploading = false;
+              renderGalleryGrid();
+            }
+          }
+        };
+        reader.readAsDataURL(file);
+      }
+      if (!cfg.imgbbKey || !cfg.imgbbKey.trim()) {
+        showToast('ដាក់ ImgBB Key ក្នុង «ការកំណត់» ដើម្បី Upload រូបស្វ័យប្រវត្តិ');
+      }
+      e.target.value = '';
+    });
+    renderGalleryGrid();
+
     document.getElementById('product-form').addEventListener('submit', async (e) => {
       e.preventDefault();
       const submitBtn = document.getElementById('btn-submit');
@@ -741,10 +966,12 @@ function jsonOut(obj) {
         price: Number(document.getElementById('f-price').value || 0),
         eta: document.getElementById('f-eta').value.trim() || '7–15 ថ្ងៃ',
         variants: document.getElementById('f-variants').value.trim() || 'Standard',
-        image: document.getElementById('f-image-url').value.trim(),
+        image: document.getElementById('f-image-url').value.trim() || (colorRows.find(r => r.url.trim()) || {}).url || (galleryItems.find(g => g.url.trim()) || {}).url || '',
         active: document.getElementById('f-active').value,
         details: document.getElementById('f-details').value.trim(),
-        size_chart: document.getElementById('f-size-chart').value.trim()
+        size_chart: document.getElementById('f-size-chart').value.trim(),
+        colors: serializeColors(),
+        gallery: serializeGallery()
       };
 
       submitBtn.disabled = true;
@@ -763,6 +990,10 @@ function jsonOut(obj) {
           document.getElementById('deposit-preview').textContent = 'កក់ 50%: $0.00';
           document.getElementById('calc-breakdown').textContent = 'វាយតម្លៃដើមចិន (¥) ដើម្បីគណនាតម្លៃលក់ ($) ដោយស្វ័យប្រវត្តិ។';
           clearPhoto();
+          colorRows = [];
+          renderColorRows();
+          galleryItems = [];
+          renderGalleryGrid();
           showToast('✓ បានបញ្ចូលអីវ៉ាន់ចូល Google Sheet ជោគជ័យ!');
         } else {
           showToast((json && json.error) || 'មិនអាចរក្សាទុកចូល Sheet បានទេ');
